@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'"
+      content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:"
     />
     <title>Черновик</title>
     <link rel="stylesheet" href="styles.css" />
@@ -23,13 +23,32 @@
       <div class="drag"></div>
       <button type="button" data-act="hide" data-icon="minus" title="Скрыть"></button>
     </header>
-    <textarea id="editor" spellcheck="false" autocomplete="off"></textarea>
+    <div id="editor"></div>
     <footer>
       <span id="stats">0 символов · 0 слов · 1 строка</span>
       <span id="msg"></span>
       <button type="button" id="undo" hidden>Отменить очистку</button>
+      <span id="position"></span>
+      <select id="language" aria-label="Язык подсветки"></select>
     </footer>
     <aside id="panel" hidden>
+      <button id="update" type="button">Проверить обновления</button>
+      <div class="actions">
+        <button id="format" title="Alt+Shift+F">Форматировать</button>
+        <button id="compact" title="Ctrl+Alt+J">Сжать JSON</button>
+      </div>
+      <label>Невидимые символы
+        <select id="spaces">
+          <option value="off">Выключено</option>
+          <option value="selection">В выделении</option>
+          <option value="all">Всегда</option>
+          <option value="trailing">В конце строк</option>
+        </select>
+      </label>
+      <label>Отступ
+        <select id="indent"><option value="2">2 пробела</option><option value="4">4 пробела</option></select>
+      </label>
+      <label class="check"><input id="numbers" type="checkbox" /> Номера строк и сворачивание</label>
       <label>Размер шрифта
         <input id="fontSize" type="number" min="11" max="22" step="1" />
       </label>
@@ -45,6 +64,6 @@
       <button type="button" id="yes">Очистить</button>
       <button type="button" id="no">Отмена</button>
     </div>
-    <script src="renderer.js"></script>
+    <script type="module" src="build/renderer.js"></script>
   </body>
 </html>

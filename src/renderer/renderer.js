@@ -1,4 +1,7 @@
-const editor = document.getElementById('editor')
+import { createEditor } from './editor.js'
+
+let editor
+const editorEl = document.getElementById('editor')
 const statsEl = document.getElementById('stats')
 const msgEl = document.getElementById('msg')
 const panel = document.getElementById('panel')
@@ -19,6 +22,7 @@ let msgTimer
 let capturingHotkey = false
 
 function applyTheme(dark) {
+  editor?.theme(dark)
   document.documentElement.classList.toggle('light', !dark)
 }
 
@@ -52,8 +56,11 @@ function say(text, err) {
 }
 
 function applySettings() {
-  editor.style.fontSize = settings.fontSize + 'px'
-  editor.classList.toggle('wrap', settings.wrap)
+  editorEl.style.fontSize = settings.fontSize + 'px'
+  editor.configure(settings)
+  document.getElementById('spaces').value = settings.spaces
+  document.getElementById('numbers').checked = settings.numbers
+  document.getElementById('indent').value = settings.indent
   wrapBtn.classList.toggle('active', settings.wrap)
   wrapEl.checked = settings.wrap
   fontSizeEl.value = settings.fontSize
@@ -63,45 +70,38 @@ function applySettings() {
 }
 
 function persist() {
-  window.api.saveSettings({
-    fontSize: +fontSizeEl.value || 14,
+  Object.assign(settings, {
+    fontSize: Math.min(22, Math.max(11, +fontSizeEl.value || 14)),
     wrap: wrapEl.checked,
     confirmClear: confirmClearEl.checked,
-    hideOnBlur: hideOnBlurEl.checked
+    hideOnBlur: hideOnBlurEl.checked,
+    language: document.getElementById('language').value,
+    indent: +document.getElementById('indent').value,
+    spaces: document.getElementById('spaces').value,
+    numbers: document.getElementById('numbers').checked
   })
-  settings.fontSize = +fontSizeEl.value || 14
-  settings.wrap = wrapEl.checked
-  settings.confirmClear = confirmClearEl.checked
-  settings.hideOnBlur = hideOnBlurEl.checked
+  window.api.saveSettings(settings)
   applySettings()
 }
 
 function queueSave() {
+  undoBtn.hidden = true
   stats(editor.value)
   clearTimeout(saveTimer)
   saveTimer = setTimeout(flush, 400)
 }
 
 function flush() {
+  if (!editor) return false
   clearTimeout(saveTimer)
   const res = window.api.saveDraftSync(editor.value)
   if (res && !res.ok) say(res.error, true)
-}
-
-function insertPlain(text) {
-  const start = editor.selectionStart
-  const end = editor.selectionEnd
-  const v = editor.value
-  editor.value = v.slice(0, start) + text + v.slice(end)
-  const pos = start + text.length
-  editor.setSelectionRange(pos, pos)
-  queueSave()
+  return res?.ok
 }
 
 function doClear() {
   undoText = editor.value
-  editor.value = ''
-  queueSave()
+  editor.replace('')
   editor.focus()
   undoBtn.hidden = false
   clearTimeout(undoTimer)
@@ -129,8 +129,7 @@ async function openFile() {
   if (res.canceled) return
   if (!res.ok) say(res.error, true)
   else {
-    editor.value = res.text
-    queueSave()
+    editor.replace(res.text, res.name)
     say('Открыто: ' + res.name)
   }
 }
@@ -142,8 +141,7 @@ async function copyAll() {
 
 async function pasteReplace() {
   const text = await window.api.clipboardRead()
-  editor.value = text ?? ''
-  queueSave()
+  editor.replace(text ?? '')
   editor.focus()
 }
 
@@ -195,9 +193,7 @@ document.querySelectorAll('[data-act]').forEach((btn) => {
 document.getElementById('yes').onclick = () => { confirmEl.hidden = true; doClear() }
 document.getElementById('no').onclick = () => { confirmEl.hidden = true; editor.focus() }
 undoBtn.onclick = () => {
-  editor.value = undoText
-  undoBtn.hidden = true
-  queueSave()
+  editor.replace(undoText)
   editor.focus()
 }
 
@@ -215,14 +211,23 @@ hotkeyEl.addEventListener('blur', () => {
   hotkeyEl.value = settings.hotkey
 })
 
-editor.addEventListener('mousedown', closeOverlays)
-editor.addEventListener('input', queueSave)
-editor.addEventListener('paste', (e) => {
-  e.preventDefault()
-  insertPlain(e.clipboardData.getData('text/plain') || '')
-})
+editorEl.addEventListener('mousedown', closeOverlays)
+for (const id of ['language', 'spaces', 'indent', 'numbers']) {
+  document.getElementById(id).onchange = () => {
+    persist()
+    if (id === 'language') editor.focus()
+  }
+}
+for (const id of ['format', 'compact']) {
+  document.getElementById(id).onclick = () => {
+    closeOverlays()
+    editor.focus()
+    editor.format(id === 'compact')
+  }
+}
 
 window.addEventListener('keydown', (e) => {
+  if (!editor) return
   if (capturingHotkey) {
     e.preventDefault()
     const accel = toAccel(e)
@@ -240,7 +245,16 @@ window.addEventListener('keydown', (e) => {
     })
     return
   }
+  if (e.defaultPrevented) return
+  if (panel.hidden && confirmEl.hidden && editor.shortcut(e)) {
+    e.preventDefault()
+    e.stopPropagation()
+    return
+  }
   if (e.key === 'Escape') {
+    if (e.target.closest?.('.cm-dialog')) return
+    e.preventDefault()
+    e.stopPropagation()
     if (!confirmEl.hidden || !panel.hidden) {
       closeOverlays()
       editor.focus()
@@ -252,25 +266,43 @@ window.addEventListener('keydown', (e) => {
   }
   const ctrl = e.ctrlKey && !e.metaKey
   if (ctrl && e.shiftKey && e.key === 'Delete') { e.preventDefault(); askClear() }
-  else if (ctrl && e.shiftKey && (e.key === 'C' || e.key === 'c')) { e.preventDefault(); copyAll() }
-  else if (ctrl && e.shiftKey && (e.key === 'V' || e.key === 'v')) { e.preventDefault(); pasteReplace() }
-  else if (ctrl && (e.key === 's' || e.key === 'S')) { e.preventDefault(); saveAs() }
-  else if (ctrl && (e.key === 'o' || e.key === 'O')) { e.preventDefault(); openFile() }
-  else if (ctrl && (e.key === 'w' || e.key === 'W')) { e.preventDefault(); flush(); window.api.hide() }
-})
+  else if (ctrl && e.shiftKey && e.code === 'KeyC') { e.preventDefault(); copyAll() }
+  else if (ctrl && e.shiftKey && e.code === 'KeyV') { e.preventDefault(); pasteReplace() }
+  else if (ctrl && e.code === 'KeyS') { e.preventDefault(); saveAs() }
+  else if (ctrl && e.code === 'KeyO') { e.preventDefault(); openFile() }
+  else if (ctrl && e.code === 'KeyW') { e.preventDefault(); flush(); window.api.hide() }
+}, true)
 
-window.api.onFocus(() => {
-  editor.focus()
+const update = document.getElementById('update')
+let updateState
+function showUpdate(info) {
+  updateState = info.status
+  update.textContent = info.label
+  update.disabled = info.busy
+  update.title = info.detail || ''
+  document.querySelector('[data-act=settings]').classList.toggle('active', ['available', 'ready'].includes(info.status))
+}
+update.onclick = () => {
+  if (updateState === 'ready' && !flush()) return
+  window.api.update(updateState)
+}
+window.api.onUpdate(showUpdate)
+window.api.onShowUpdates(() => {
+  closeOverlays()
+  panel.hidden = false
+  panel.scrollTop = 0
 })
+window.api.onFocus(() => editor?.focus())
 window.api.onFlush(flush)
 window.api.onTheme(applyTheme)
 
 window.api.init().then((state) => {
   setIcons(state.icons)
-  applyTheme(state.dark)
   settings = state.settings
-  editor.value = state.draft || ''
+  editor = createEditor(editorEl, state, queueSave, say)
+  applyTheme(state.dark)
   applySettings()
+  showUpdate(state.update)
   stats(editor.value)
   editor.focus()
 })

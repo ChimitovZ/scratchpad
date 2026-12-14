@@ -14,6 +14,7 @@ const {
 } = require('electron')
 const fs = require('fs')
 const path = require('path')
+const { createUpdates } = require('./updates')
 
 app.setAppUserModelId('ru.scratchpad.app')
 
@@ -29,6 +30,10 @@ const DEFAULTS = {
   wrap: true,
   confirmClear: true,
   hideOnBlur: false,
+  language: 'auto',
+  spaces: 'off',
+  indent: 2,
+  numbers: false,
   hotkey: 'Control+Alt+Space',
   bounds: null
 }
@@ -40,6 +45,7 @@ let dialogOpen = false
 let ignoreBlur = false
 let settings = { ...DEFAULTS }
 let saveBoundsTimer
+let updates
 
 function userFile(name) {
   return path.join(app.getPath('userData'), name)
@@ -189,6 +195,15 @@ function trayMenu() {
   return Menu.buildFromTemplate([
     { label: 'Показать', click: showWindow },
     {
+      label: 'Проверить обновления',
+      enabled: app.isPackaged,
+      click: () => {
+        showWindow()
+        win.webContents.send('show-updates')
+        if (!['available', 'ready'].includes(updates.info.status)) updates.run(updates.info.status)
+      }
+    },
+    {
       label: 'Автозапуск вместе с Windows',
       type: 'checkbox',
       checked: auto,
@@ -276,7 +291,12 @@ function readDraft() {
 
 ipcMain.handle('init', () => ({
   draft: readDraft(),
+  update: updates.info,
   settings: {
+    language: settings.language,
+    spaces: settings.spaces,
+    indent: settings.indent,
+    numbers: settings.numbers,
     fontSize: settings.fontSize,
     wrap: settings.wrap,
     confirmClear: settings.confirmClear,
@@ -304,6 +324,10 @@ ipcMain.on('draft:saveSync', (e, text) => {
 ipcMain.handle('settings:save', (_e, patch) => {
   settings = {
     ...settings,
+    language: patch.language,
+    spaces: patch.spaces,
+    indent: patch.indent,
+    numbers: patch.numbers,
     fontSize: patch.fontSize,
     wrap: patch.wrap,
     confirmClear: patch.confirmClear,
@@ -373,6 +397,7 @@ ipcMain.handle('file:open', async () => {
 })
 
 ipcMain.on('window:hide', hideWindow)
+ipcMain.on('updates:run', (_e, status) => updates.run(status))
 
 nativeTheme.on('updated', () => {
   if (tray) tray.setImage(trayImage())
@@ -385,9 +410,14 @@ nativeTheme.on('updated', () => {
 app.whenReady().then(() => {
   if (!gotLock) return
   settings = readJson(userFile('settings.json'), DEFAULTS)
+  const updater = app.isPackaged ? require('electron-updater').autoUpdater : null
+  updates = createUpdates(updater, app.getVersion(), info => {
+    if (win && !win.isDestroyed()) win.webContents.send('updates:state', info)
+  })
   createWindow()
   createTray()
   registerHotkey(settings.hotkey)
+  if (updater) updates.run('idle')
 })
 
 app.on('before-quit', () => {

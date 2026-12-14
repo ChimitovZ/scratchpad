@@ -2,6 +2,9 @@ const { contextBridge, ipcRenderer } = require('electron')
 
 contextBridge.exposeInMainWorld('api', {
   init: () => ipcRenderer.invoke('init'),
+  update: (status) => ipcRenderer.send('updates:run', status),
+  onUpdate: (cb) => ipcRenderer.on('updates:state', (_e, info) => cb(info)),
+  onShowUpdates: (cb) => ipcRenderer.on('show-updates', cb),
   saveDraft: (text) => ipcRenderer.invoke('draft:save', text),
   saveDraftSync: (text) => ipcRenderer.sendSync('draft:saveSync', text),
   saveSettings: (s) => ipcRenderer.invoke('settings:save', s),
